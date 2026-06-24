@@ -42,6 +42,8 @@ export const GestureCanvas = forwardRef<GestureCanvasRef, GestureCanvasProps>(
     const lastSnapshotTimeRef = useRef<number>(0);
     const saveCooldownRef = useRef<number>(0);
     const clearCooldownRef = useRef<number>(0);
+    const clearHoldStartRef = useRef<number | null>(null);
+    const [clearProgress, setClearProgress] = useState<number>(0);
     const [drawMode, setDrawMode] = useState<'draw' | 'erase' | 'move' | 'idle'>('idle');
 
     const currentColor = COLORS[currentColorIdx % COLORS.length];
@@ -135,7 +137,14 @@ export const GestureCanvas = forwardRef<GestureCanvasRef, GestureCanvasProps>(
         moveStartRef.current = null;
         moveImageDataRef.current = null;
         setDrawMode('idle');
+        clearHoldStartRef.current = null;
+        setClearProgress(0);
         return;
+      }
+
+      if (gesture !== 'CLEAR' && clearHoldStartRef.current !== null) {
+        clearHoldStartRef.current = null;
+        setClearProgress(0);
       }
 
       const canvas = canvasRef.current;
@@ -150,6 +159,10 @@ export const GestureCanvas = forwardRef<GestureCanvasRef, GestureCanvasProps>(
           moveStartRef.current = null;
           moveImageDataRef.current = null;
           setDrawMode('idle');
+        }
+        if (clearHoldStartRef.current !== null) {
+          clearHoldStartRef.current = null;
+          setClearProgress(0);
         }
         return;
       }
@@ -243,12 +256,25 @@ export const GestureCanvas = forwardRef<GestureCanvasRef, GestureCanvasProps>(
         moveStartRef.current = null;
         moveImageDataRef.current = null;
 
-        const now = performance.now();
-        if (now - clearCooldownRef.current > 2000) {
-          saveSnapshot();
-          ctx.globalCompositeOperation = 'source-over';
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          clearCooldownRef.current = now;
+        if (!clearHoldStartRef.current) {
+          clearHoldStartRef.current = performance.now();
+          setClearProgress(0);
+        } else {
+          const elapsed = performance.now() - clearHoldStartRef.current;
+          const progress = Math.min(elapsed / 1000, 1);
+          setClearProgress(progress);
+
+          if (elapsed >= 1000) {
+            const now = performance.now();
+            if (now - clearCooldownRef.current > 2000) {
+              saveSnapshot();
+              ctx.globalCompositeOperation = 'source-over';
+              ctx.clearRect(0, 0, canvas.width, canvas.height);
+              clearCooldownRef.current = now;
+            }
+            clearHoldStartRef.current = null;
+            setClearProgress(0);
+          }
         }
 
       } else if (gesture === 'SAVE') {
@@ -313,24 +339,60 @@ export const GestureCanvas = forwardRef<GestureCanvasRef, GestureCanvasProps>(
             style={{
               left: `${tracker.x}px`,
               top: `${tracker.y}px`,
-              width: `${drawMode === 'erase' ? brushSize * 5 : drawMode === 'move' ? 40 : brushSize * 3}px`,
-              height: `${drawMode === 'erase' ? brushSize * 5 : drawMode === 'move' ? 40 : brushSize * 3}px`,
-              borderColor: drawMode === 'erase' ? '#ff0066' : drawMode === 'move' ? '#facc15' : currentColor,
-              boxShadow: `0 0 15px ${drawMode === 'erase' ? 'rgba(255,0,102,0.5)' : drawMode === 'move' ? 'rgba(250,204,21,0.5)' : currentColor}`,
+              width: `${gesture === 'CLEAR' ? 50 : drawMode === 'erase' ? brushSize * 5 : drawMode === 'move' ? 40 : brushSize * 3}px`,
+              height: `${gesture === 'CLEAR' ? 50 : drawMode === 'erase' ? brushSize * 5 : drawMode === 'move' ? 40 : brushSize * 3}px`,
+              borderColor: gesture === 'CLEAR' ? '#ff0066' : drawMode === 'erase' ? '#ff0066' : drawMode === 'move' ? '#facc15' : currentColor,
+              boxShadow: `0 0 15px ${gesture === 'CLEAR' ? 'rgba(255,0,102,0.6)' : drawMode === 'erase' ? 'rgba(255,0,102,0.5)' : drawMode === 'move' ? 'rgba(250,204,21,0.5)' : currentColor}`,
               backgroundColor: drawMode === 'draw' ? `${currentColor}20` : drawMode === 'move' ? 'rgba(250,204,21,0.1)' : 'transparent',
             }}
           >
-            {drawMode === 'draw' && (
+            {gesture === 'CLEAR' && clearProgress > 0 && (
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none" style={{ transform: 'scale(1.3)', position: 'absolute', width: '100%', height: '100%' }}>
+                <svg width="40" height="40" style={{ transform: 'rotate(-90deg)', position: 'absolute' }}>
+                  <circle
+                    cx="20"
+                    cy="20"
+                    r="16"
+                    stroke="rgba(255, 0, 102, 0.2)"
+                    strokeWidth="3"
+                    fill="transparent"
+                  />
+                  <circle
+                    cx="20"
+                    cy="20"
+                    r="16"
+                    stroke="#ff0066"
+                    strokeWidth="3"
+                    fill="transparent"
+                    strokeDasharray={2 * Math.PI * 16}
+                    strokeDashoffset={2 * Math.PI * 16 * (1 - clearProgress)}
+                  />
+                </svg>
+                <div style={{
+                  position: 'absolute',
+                  color: '#ff0066',
+                  fontFamily: 'Orbitron, sans-serif',
+                  fontSize: '8px',
+                  fontWeight: 'bold',
+                  textShadow: '0 0 5px rgba(255, 0, 102, 0.8)',
+                  top: '-20px',
+                  whiteSpace: 'nowrap'
+                }}>
+                  CLEARING...
+                </div>
+              </div>
+            )}
+            {drawMode === 'draw' && gesture !== 'CLEAR' && (
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={currentColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="cursor-icon">
                 <path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="m2 2 7.586 7.586"/><circle cx="11" cy="11" r="2"/>
               </svg>
             )}
-            {drawMode === 'erase' && (
+            {drawMode === 'erase' && gesture !== 'CLEAR' && (
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ff0066" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="cursor-icon">
                 <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>
               </svg>
             )}
-            {drawMode === 'move' && (
+            {drawMode === 'move' && gesture !== 'CLEAR' && (
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#facc15" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="cursor-icon">
                 <polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/>
               </svg>

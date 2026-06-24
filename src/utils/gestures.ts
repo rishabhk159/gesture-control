@@ -83,7 +83,7 @@ export function detectGesture(landmarks: Point[], handedness: 'Left' | 'Right'):
   }
 
   // --- FIST / CLEAR --- all fingers folded
-  if (!isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended && thumbTip.y > indexMCP.y) {
+  if (!isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended) {
     return 'CLEAR';
   }
 
