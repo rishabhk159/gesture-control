@@ -1,65 +1,126 @@
-import Image from "next/image";
+'use client';
+
+import React, { useRef, useState, useCallback } from 'react';
+import GestureCanvas, { GestureCanvasRef } from '../components/GestureCanvas';
+import HandSkeleton from '../components/HandSkeleton';
+import ToolbarHUD from '../components/ToolbarHUD';
+import StatusOverlay from '../components/StatusOverlay';
+import { useHandTracking, HandData } from '../hooks/useHandTracking';
+import { detectGesture, GestureSmoother, GestureType } from '../utils/gestures';
 
 export default function Home() {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const gestureCanvasRef = useRef<GestureCanvasRef | null>(null);
+
+  const [hands, setHands] = useState<HandData[]>([]);
+  const [gesture, setGesture] = useState<GestureType>('UNKNOWN');
+  const [currentColorIdx, setCurrentColorIdx] = useState(0);
+  const [brushSize, setBrushSize] = useState(6);
+
+  const gestureSmootherRef = useRef(new GestureSmoother(7));
+  const colorCooldownRef = useRef<number>(0);
+
+  const {
+    isModelLoading,
+    loadingProgress,
+    isCameraActive,
+    fps,
+    systemStatus,
+    startCamera,
+    stopCamera
+  } = useHandTracking(
+    videoRef,
+    useCallback((detectedHands: HandData[]) => {
+      setHands(detectedHands);
+
+      if (detectedHands.length > 0) {
+        const rawGesture = detectGesture(detectedHands[0].landmarks, detectedHands[0].handedness);
+        const smoothed = gestureSmootherRef.current.add(rawGesture);
+        setGesture(smoothed);
+
+        // Auto cycle color on 3 fingers
+        if (smoothed === 'CYCLE_COLOR') {
+          const now = performance.now();
+          if (now - colorCooldownRef.current > 800) {
+            setCurrentColorIdx(prev => (prev + 1) % 6);
+            colorCooldownRef.current = now;
+          }
+        }
+      } else {
+        gestureSmootherRef.current.clear();
+        setGesture('UNKNOWN');
+      }
+    }, [])
+  );
+
+  const toggleCamera = useCallback(() => {
+    if (isCameraActive) stopCamera();
+    else startCamera();
+  }, [isCameraActive, startCamera, stopCamera]);
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="app-container">
+      {/* Scanline and vignette effects */}
+      <div className="cyber-scanlines" />
+      <div className="cyber-vignette" />
+
+      {/* Background grid */}
+      <div className="bg-grid" />
+
+      {/* Status overlays (loading, FPS, camera control) */}
+      <StatusOverlay
+        fps={fps}
+        systemStatus={systemStatus}
+        isCameraActive={isCameraActive}
+        isModelLoading={isModelLoading}
+        loadingProgress={loadingProgress}
+        onToggleCamera={toggleCamera}
+        gesture={gesture}
+      />
+
+      {/* Full-screen webcam */}
+      <div className="webcam-container">
+        {/* Radar rings */}
+        <div className="radar-rings">
+          <div className="radar-ring radar-ring-1" />
+          <div className="radar-ring radar-ring-2" />
+          <div className="radar-ring radar-ring-3" />
+        </div>
+
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className="webcam-video"
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+
+        {/* Hand skeleton overlay */}
+        <HandSkeleton hands={hands} isActive={isCameraActive} />
+
+        {/* Gesture drawing canvas */}
+        <GestureCanvas
+          ref={gestureCanvasRef}
+          hands={hands}
+          gesture={gesture}
+          isActive={isCameraActive}
+          currentColorIdx={currentColorIdx}
+          brushSize={brushSize}
+        />
+      </div>
+
+      {/* Toolbar */}
+      <ToolbarHUD
+        currentColorIdx={currentColorIdx}
+        setCurrentColorIdx={setCurrentColorIdx}
+        brushSize={brushSize}
+        setBrushSize={setBrushSize}
+        gesture={gesture}
+        onClear={() => gestureCanvasRef.current?.clearCanvas()}
+        onSave={() => gestureCanvasRef.current?.saveCanvas()}
+        onUndo={() => gestureCanvasRef.current?.undo()}
+        isActive={isCameraActive}
+      />
     </div>
   );
 }
